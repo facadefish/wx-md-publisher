@@ -59,7 +59,7 @@
 <a id="themes"></a>
 ## 22 套主题一览
 
-共 22 套：2 套内置参数化主题、17 套移植自 [WeMD](https://github.com/tenngoxars/WeMD)、3 套移植自 [doocs/md](https://github.com/doocs/md)。主题 CSS 由 `scripts/build-themes.mjs` 从 `themes-src/` 生成，放在 `public/themes/` 按需加载。
+共 22 套：2 套内置参数化主题、17 套移植自 [WeMD](https://github.com/tenngoxars/WeMD)、3 套移植自 [doocs/md](https://github.com/doocs/md)。主题 CSS 与清单由 `scripts/build-themes.mjs` 从 `themes-src/` 生成，放在 `public/themes/` 按需加载；共同基础样式单独共享，避免每套主题重复携带。
 
 | 主题 | 来源 | 预览 |
 |---|---|---|
@@ -91,7 +91,7 @@
 <a id="vs"></a>
 ## 与 doocs/md、WeMD 的关系
 
-- [WeMD](https://github.com/tenngoxars/WeMD)（MIT）是 17 套主题的样式来源。本项目用 `scripts/build-themes.mjs` 把主题源翻译成独立 CSS，运行时按需加载，不打进 JS 包。
+- [WeMD](https://github.com/tenngoxars/WeMD)（MIT）是 17 套主题的样式来源。本项目用 `scripts/build-themes.mjs` 翻译主题源，运行时按需加载主题与共享基础 CSS，不打进 JS 包。
 - [doocs/md](https://github.com/doocs/md)（MIT）提供 3 套主题样式，以及微信导出管线的实现参考——`src/utils/inlineStyles.ts` 的注释里标出了参考路径 `apps/web/src/services/export/clipboard.ts`。
 - 本项目在此之上补的是**本地工作台与发布链路**：仅监听 `127.0.0.1` 的本地服务、AppSecret 本机保存与掩码显示、一键发布草稿（正文图片自动转存微信图床）、可视化主题编辑、片段库、便携包内置 Node 运行时。
 - 与上述项目**没有隶属关系**；主题样式遵循上游 MIT 许可，出处写在[致谢](#thanks)。
@@ -173,7 +173,8 @@ npm start          # 首次自动构建，之后直接启动
 
 ### 4. 导出或发布
 
-- **复制 HTML**：粘贴进公众号编辑器，样式与预览一致
+- **导出 MD**：下载当前文章的 Markdown 源文件；存储写入失败时警示条还可一键导出全部文章
+- **下载 HTML**：保存带当前主题的渲染结果；**复制 HTML**：粘贴进公众号编辑器，样式与预览一致
 - **发布草稿**：填标题/作者/摘要 + 选封面 → 发布后到公众号后台「草稿箱」查看；正文图片自动转存微信图床
 
 > 产品决策：发布**永远新增草稿**，不做「覆盖已有草稿」。草稿箱里多一篇，比改错一篇安全。
@@ -191,7 +192,7 @@ A：本机公网 IP 未加入白名单。错误提示下方会自动显示当前
 A：微信封面素材有大小限制，请换更小的 JPG（建议 < 1MB）。
 
 **Q：如何备份文章？**
-A：文章存在浏览器 localStorage，可用顶栏「导入」反向操作，或直接把内容复制为 .md 文件。
+A：顶栏「导出 MD」下载当前文章源文件；存储已满或不可写时，页面会显示常驻警示，可从警示条导出当前或全部 Markdown。
 
 **Q：保存凭据提示「目录不可写」？**
 A：软件目录没有写入权限。把文件夹移到桌面等普通目录后重启即可。

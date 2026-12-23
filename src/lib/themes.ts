@@ -120,8 +120,9 @@ export const builtinThemes: ThemeConfig[] = [
   },
 ];
 
-export function generateThemeCss(c: ThemeConfig): string {
-  const code = CODE_STYLES[c.codeStyle] ?? CODE_STYLES.light;
+export function generateThemeCss(config: ThemeConfig): string {
+  const c = normalizeTheme(config);
+  const code = CODE_STYLES[c.codeStyle];
   const quoteCss =
     c.quoteStyle === 'bar'
       ? `border-left: 4px solid ${c.accentColor}; background: ${c.quoteBg};`
@@ -237,18 +238,70 @@ export function generateThemeCss(c: ThemeConfig): string {
 const CUSTOM_KEY = 'wx-md-themes-v1';
 const ACTIVE_KEY = 'wx-md-active-theme-v1';
 
-/** 补齐缺失参数（旧版本存储的主题可能缺少新增字段；兼容已删除的 codeDark 布尔值） */
+export const THEME_LIMITS = {
+  fontSize: { min: 13, max: 20 },
+  lineHeight: { min: 1.4, max: 2.2 },
+  paraSpacing: { min: 8, max: 32 },
+  letterSpacing: { min: 0, max: 3 },
+  textIndent: { min: 0, max: 40 },
+  titleSize: { min: 20, max: 32 },
+  titleWeight: { min: 400, max: 900 },
+  headingSize: { min: 16, max: 26 },
+  codeRadius: { min: 0, max: 16 },
+  codeFontSize: { min: 12, max: 16 },
+  imageRadius: { min: 0, max: 16 },
+  padding: { min: 12, max: 40 },
+} as const;
+
+type NumericThemeKey = keyof typeof THEME_LIMITS;
+type ColorThemeKey = 'textColor' | 'titleColor' | 'headingColor' | 'accentColor' | 'quoteBg';
+
+function validColor(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return true;
+  return /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(value);
+}
+
+/** 补齐旧数据，并逐字段校验所有会进入 CSS 的值。 */
 export function normalizeTheme(t: Partial<ThemeConfig> & { id: string; name: string }): ThemeConfig {
   const legacy = t as ThemeConfig & { codeDark?: boolean };
-  const codeStyle = t.codeStyle ?? (legacy.codeDark ? 'dark' : 'light');
-  return { ...builtinThemes[0], ...t, codeStyle };
+  const base = builtinThemes.find((theme) => theme.id === t.id) ?? builtinThemes[0];
+  const normalized: ThemeConfig = {
+    ...base,
+    id: String(t.id),
+    name: String(t.name),
+    isCustom: typeof t.isCustom === 'boolean' ? t.isCustom : base.isCustom,
+    fontFamily: FONT_OPTIONS.some((font) => font.value === t.fontFamily) ? t.fontFamily! : base.fontFamily,
+    quoteStyle: t.quoteStyle === 'bar' || t.quoteStyle === 'bg' ? t.quoteStyle : base.quoteStyle,
+    codeStyle: t.codeStyle === 'light' || t.codeStyle === 'dark' || t.codeStyle === 'solarized'
+      ? t.codeStyle
+      : legacy.codeDark ? 'dark' : base.codeStyle,
+    codeBorder: typeof t.codeBorder === 'boolean' ? t.codeBorder : base.codeBorder,
+    imageShadow: typeof t.imageShadow === 'boolean' ? t.imageShadow : base.imageShadow,
+  };
+  for (const key of Object.keys(THEME_LIMITS) as NumericThemeKey[]) {
+    const value = t[key];
+    const { min, max } = THEME_LIMITS[key];
+    normalized[key] = typeof value === 'number' && Number.isFinite(value)
+      ? Math.min(max, Math.max(min, value))
+      : base[key];
+  }
+  for (const key of ['textColor', 'titleColor', 'headingColor', 'accentColor', 'quoteBg'] as ColorThemeKey[]) {
+    normalized[key] = validColor(t[key]) ? t[key] : base[key];
+  }
+  return normalized;
 }
 
 export function loadCustomThemes(): ThemeConfig[] {
   try {
     const raw = localStorage.getItem(CUSTOM_KEY);
-    const parsed: (Partial<ThemeConfig> & { id: string; name: string })[] = raw ? JSON.parse(raw) : [];
-    return parsed.map(normalizeTheme);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((t): t is Partial<ThemeConfig> & { id: string; name: string } => (
+        typeof t === 'object' && t !== null && typeof t.id === 'string' && typeof t.name === 'string'
+      ))
+      .map(normalizeTheme);
   } catch {
     return [];
   }
@@ -278,34 +331,15 @@ export function getTheme(id: string): ThemeConfig {
 // 样式文件由 scripts/build-themes.mjs 从 WeMD / doocs/md 主题源翻译生成，
 // 存放于 public/themes/<id>.css，运行时按需加载（带缓存），不打进 JS 包。
 
+import themeManifest from '../../static/themes/manifest.json';
+
 export interface CssThemeMeta {
   id: string;
   name: string;
   source: 'WeMD' | 'doocs/md';
 }
 
-export const cssThemes: CssThemeMeta[] = [
-  { id: 'wemd-default', name: '默认主题', source: 'WeMD' },
-  { id: 'wemd-data-blueprint', name: '数据蓝图', source: 'WeMD' },
-  { id: 'wemd-eastern-notes', name: '东方笺谱', source: 'WeMD' },
-  { id: 'wemd-clear-guide', name: '清晰指南', source: 'WeMD' },
-  { id: 'wemd-whitespace-gallery', name: '留白画册', source: 'WeMD' },
-  { id: 'wemd-academic-paper', name: '学术论文', source: 'WeMD' },
-  { id: 'wemd-aurora-glass', name: '极光玻璃', source: 'WeMD' },
-  { id: 'wemd-bauhaus', name: '包豪斯', source: 'WeMD' },
-  { id: 'wemd-cyberpunk-neon', name: '赛博朋克', source: 'WeMD' },
-  { id: 'wemd-knowledge-base', name: '知识库', source: 'WeMD' },
-  { id: 'wemd-luxury-gold', name: '黑金奢华', source: 'WeMD' },
-  { id: 'wemd-morandi-forest', name: '莫兰迪森林', source: 'WeMD' },
-  { id: 'wemd-modern-editorial', name: '编辑部手记', source: 'WeMD' },
-  { id: 'wemd-neo-brutalism', name: '新粗野主义', source: 'WeMD' },
-  { id: 'wemd-receipt', name: '购物小票', source: 'WeMD' },
-  { id: 'wemd-sunset-film', name: '落日胶片', source: 'WeMD' },
-  { id: 'wemd-template', name: '主题模板', source: 'WeMD' },
-  { id: 'doocs-default', name: '经典', source: 'doocs/md' },
-  { id: 'doocs-grace', name: '优雅', source: 'doocs/md' },
-  { id: 'doocs-simple', name: '简洁', source: 'doocs/md' },
-];
+export const cssThemes = themeManifest as CssThemeMeta[];
 
 export function isCssTheme(id: string): boolean {
   return cssThemes.some((t) => t.id === id);

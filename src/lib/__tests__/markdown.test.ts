@@ -65,6 +65,25 @@ describe('renderMarkdown 反斜杠转义', () => {
   });
 });
 
+describe('renderMarkdown 行内代码', () => {
+  it.each([
+    ['`**x**`', '<code>**x**</code>'],
+    ['`*x*`', '<code>*x*</code>'],
+    ['`~~x~~`', '<code>~~x~~</code>'],
+    ['`[a](b)`', '<code>[a](b)</code>'],
+    ['`![a](b)`', '<code>![a](b)</code>'],
+  ])('%s 内的 Markdown 不再解析', (input, expected) => {
+    const { html } = renderMarkdown(input, '');
+    expect(html).toContain(expected);
+  });
+
+  it('代码段外的 Markdown 仍正常解析', () => {
+    const { html } = renderMarkdown('`**字面**` 和 **加粗**', '');
+    expect(html).toContain('<code>**字面**</code>');
+    expect(html).toContain('<strong>加粗</strong>');
+  });
+});
+
 describe('renderMarkdown 链接安全', () => {
   it('拦截 javascript: 伪协议链接', () => {
     const { html } = renderMarkdown('[点击](javascript:alert(1))\n', '');

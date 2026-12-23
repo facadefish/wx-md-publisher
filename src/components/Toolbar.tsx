@@ -69,7 +69,7 @@ export function Toolbar({ viewRef }: ToolbarProps) {
       type="button"
       className="md-btn"
       title={title}
-      onMouseDown={(e) => e.preventDefault()}
+      aria-label={title}
       onClick={() => v() && onClick()}
     >
       {label}
@@ -77,7 +77,7 @@ export function Toolbar({ viewRef }: ToolbarProps) {
   );
 
   return (
-    <div className="md-toolbar" onMouseDown={(e) => e.preventDefault()}>
+    <div className="md-toolbar" role="toolbar" aria-label="Markdown 格式工具">
       <span className="md-toolbar-group">
         {btn('加粗', <b>B</b>, () => v() && wrap(v()!, '**', '**'))}
         {btn('斜体', <i>I</i>, () => v() && wrap(v()!, '*', '*'))}

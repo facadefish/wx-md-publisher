@@ -13,9 +13,12 @@ export function Preview({ html, mode }: PreviewProps) {
     if (!iframe) return;
     const doc = iframe.contentDocument || iframe.contentWindow?.document;
     if (!doc) return;
+    const scrollTop = doc.documentElement.scrollTop || doc.body.scrollTop;
+    const scrollLeft = doc.documentElement.scrollLeft || doc.body.scrollLeft;
     doc.open();
     doc.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head><body>${html}</body></html>`);
     doc.close();
+    iframe.contentWindow?.scrollTo(scrollLeft, scrollTop);
   }, [html]);
 
   return (

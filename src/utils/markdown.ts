@@ -57,12 +57,17 @@ function escapeHtml(text: string): string {
 }
 
 function inlineMarkdown(text: string): string {
-  return text
+  const codeSpans: string[] = [];
+  let out = text.replace(/`([^`]+)`/g, (_all, code: string) => {
+    codeSpans.push(code);
+    return `\u0000CODE${codeSpans.length - 1}\u0000`;
+  });
+
+  out = out
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>')
     // GFM 删除线：主题已内置 .wx-article del 样式（line-through），无需额外 CSS
     .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
     // 图片必须排在链接规则之前：![alt](url) 本身包含 [alt](url)，
     // 否则会被链接规则抢先匹配成「感叹号 + 链接」，导致图片丢失
     .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_all, alt: string, raw: string) => {
@@ -75,6 +80,8 @@ function inlineMarkdown(text: string): string {
       return `<img class="wx-image" src="${parsed}" alt="${alt}"${title} />`;
     })
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_all, label: string, url: string) => `<a href="${safeHref(url)}">${label}</a>`);
+
+  return out.replace(/\u0000CODE(\d+)\u0000/g, (_all, index: string) => `<code>${codeSpans[Number(index)]}</code>`);
 }
 
 /** 仅允许安全协议的链接，拦截 javascript: / data: / vbscript: 伪协议（含控制字符混淆） */

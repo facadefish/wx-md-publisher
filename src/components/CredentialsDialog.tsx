@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CredentialAccount } from '../lib/credentials';
 import { useEscape } from '../lib/useEscape';
+import { Modal } from './Modal';
 import {
   fetchCredentials, createCredential, updateCredential, deleteCredential, activateCredential,
 } from '../lib/credentials';
@@ -91,9 +92,7 @@ export function CredentialsDialog({ onClose, onChanged }: CredentialsDialogProps
   const canSave = appId.trim() && (isNew ? appSecret.trim() : true);
 
   return (
-    <div className="modal-overlay">
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
-        <h2 className="modal-title">公众号凭据管理</h2>
+    <Modal title="公众号凭据管理" onClose={onClose} wide>
         <div className="form-hint" style={{ marginBottom: 14 }}>
           密钥仅保存在本机服务端的 config.json，不会上传到任何第三方；列表不回显完整 AppSecret。
         </div>
@@ -108,16 +107,17 @@ export function CredentialsDialog({ onClose, onChanged }: CredentialsDialogProps
               {editing === a.id ? (
                 <div className="cred-form">
                   <div className="te-row">
-                    <label>名称</label>
-                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="如：个人号 / 公司号" />
+                    <label htmlFor="credential-edit-name">名称</label>
+                    <input id="credential-edit-name" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="如：个人号 / 公司号" />
                   </div>
                   <div className="te-row">
-                    <label>AppID</label>
-                    <input type="text" value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="wx..." />
+                    <label htmlFor="credential-edit-appid">AppID</label>
+                    <input id="credential-edit-appid" type="text" value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="wx..." />
                   </div>
                   <div className="te-row">
-                    <label>AppSecret</label>
+                    <label htmlFor="credential-edit-secret">AppSecret</label>
                     <input
+                      id="credential-edit-secret"
                       type="password"
                       value={appSecret}
                       onChange={(e) => setAppSecret(e.target.value)}
@@ -163,16 +163,17 @@ export function CredentialsDialog({ onClose, onChanged }: CredentialsDialogProps
         {isNew && (
           <div className="cred-form" style={{ marginTop: 12 }}>
             <div className="te-row">
-              <label>名称</label>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="如：个人号 / 公司号" />
+              <label htmlFor="credential-new-name">名称</label>
+              <input id="credential-new-name" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="如：个人号 / 公司号" />
             </div>
             <div className="te-row">
-              <label>AppID</label>
-              <input type="text" value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="wx..." />
+              <label htmlFor="credential-new-appid">AppID</label>
+              <input id="credential-new-appid" type="text" value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="wx..." />
             </div>
             <div className="te-row">
-              <label>AppSecret</label>
+              <label htmlFor="credential-new-secret">AppSecret</label>
               <input
+                id="credential-new-secret"
                 type="password"
                 value={appSecret}
                 onChange={(e) => setAppSecret(e.target.value)}
@@ -192,7 +193,6 @@ export function CredentialsDialog({ onClose, onChanged }: CredentialsDialogProps
           <button className="btn btn-secondary" onClick={onClose}>关闭</button>
           {!editing && <button className="btn btn-primary" onClick={startNew}>＋ 新增账号</button>}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

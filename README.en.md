@@ -59,7 +59,7 @@ See [docs/screenshots](docs/screenshots/) for more theme previews.
 <a id="themes"></a>
 ## The 22 themes
 
-Twenty-two themes in total: 2 built-in parametric themes, 17 ported from [WeMD](https://github.com/tenngoxars/WeMD), and 3 ported from [doocs/md](https://github.com/doocs/md). Theme CSS is generated from `themes-src/` by `scripts/build-themes.mjs` and loaded on demand from `public/themes/`.
+Twenty-two themes in total: 2 built-in parametric themes, 17 ported from [WeMD](https://github.com/tenngoxars/WeMD), and 3 ported from [doocs/md](https://github.com/doocs/md). Theme CSS and its manifest are generated from `themes-src/` by `scripts/build-themes.mjs` and loaded on demand from `public/themes/`; shared base styles are stored separately to avoid duplication.
 
 | Theme | Source | Preview |
 |---|---|---|
@@ -91,7 +91,7 @@ Twenty-two themes in total: 2 built-in parametric themes, 17 ported from [WeMD](
 <a id="vs"></a>
 ## Relationship to doocs/md and WeMD
 
-- [WeMD](https://github.com/tenngoxars/WeMD) (MIT) is the source of 17 theme styles. This project translates each theme into a standalone CSS file with `scripts/build-themes.mjs`, loaded on demand rather than bundled into the JS.
+- [WeMD](https://github.com/tenngoxars/WeMD) (MIT) is the source of 17 theme styles. This project translates theme sources with `scripts/build-themes.mjs`; individual themes and shared base CSS load on demand rather than being bundled into the JS.
 - [doocs/md](https://github.com/doocs/md) (MIT) provides 3 theme styles and the reference implementation for the WeChat export pipeline — the reference path `apps/web/src/services/export/clipboard.ts` is cited in the header of `src/utils/inlineStyles.ts`.
 - What this project adds on top is the **local workbench and publishing path**: a server bound to `127.0.0.1`, AppSecret stored locally and masked in the UI, one-click draft publishing (article images auto-uploaded to WeChat's CDN), a visual theme editor, a snippet library, and a portable bundle that ships its own Node runtime.
 - This project is **not affiliated** with either upstream project. Theme styles follow their MIT licenses; attribution is in [Acknowledgements](#thanks).
@@ -172,7 +172,8 @@ In the mp backend (基本配置 → IP 白名单), add your machine's public IP.
 
 ### 4. Export or publish
 
-- **复制 HTML (Copy HTML)**: paste into the mp editor — styles match the preview
+- **导出 MD (Export MD)**: download the current article's Markdown source; the storage-failure warning also exports all articles
+- **下载 HTML / 复制 HTML**: download the themed HTML, or copy it into the mp editor with styles matching the preview
 - **发布 (Publish)**: fill in title/author/digest + pick a cover → the draft appears in the mp backend drafts box; article images are auto-uploaded to WeChat's CDN
 
 <a id="faq"></a>
@@ -188,7 +189,7 @@ Your public IP is not whitelisted. The error box shows your current IP — copy 
 WeChat enforces a size limit on cover material. Use a smaller JPG (< 1MB recommended).
 
 **How do I back up my articles?**
-Articles live in browser localStorage. Export content as `.md` files, or back up via browser DevTools → Application → Local Storage.
+Use "导出 MD" in the top bar for the current article. If localStorage is full or unwritable, a persistent warning offers current-article and all-article Markdown exports.
 
 **"Directory not writable" when saving credentials?**
 The app folder lacks write permission. Move it to a normal location (e.g. Desktop) and restart. The portable bundle cannot run from `C:\Program Files`.

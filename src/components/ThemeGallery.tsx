@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getAllThemes, cssThemes, generateThemeCss } from '../lib/themes';
 import { resolveThemeCss } from '../lib/themeCss';
 import { renderMarkdown } from '../utils/markdown';
 import { useEscape } from '../lib/useEscape';
+import { Modal } from './Modal';
 
 interface ThemeGalleryProps {
   currentId: string;
@@ -28,69 +29,124 @@ const hello = 'world';
 
 const ZOOM = 0.3;
 
-interface GalleryItem {
-  id: string;
-  name: string;
-  tag?: string;
-  css?: string; // undefined = 仍在加载
-}
-
 export function ThemeGallery({ currentId, onSelect, onClose }: ThemeGalleryProps) {
-  const [cssMap, setCssMap] = useState<Record<string, string> | null>(null);
+  const [cssMap, setCssMap] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [retry, setRetry] = useState(0);
   useEscape(onClose);
 
-  // 开源 CSS 主题按需加载（参数主题同步生成，无需等待）
   useEffect(() => {
     let live = true;
-    Promise.all(
-      cssThemes.map((t) => resolveThemeCss(t.id).then((css) => [t.id, css] as const)),
-    )
-      .then((entries) => { if (live) setCssMap(Object.fromEntries(entries)); })
-      .catch(() => { if (live) setCssMap({}); });
+    Promise.allSettled(cssThemes.map((t) => resolveThemeCss(t.id)))
+      .then((results) => {
+        if (!live) return;
+        const loaded: Record<string, string> = {};
+        const failed: Record<string, string> = {};
+        results.forEach((result, index) => {
+          const id = cssThemes[index].id;
+          if (result.status === 'fulfilled') loaded[id] = result.value;
+          else failed[id] = result.reason instanceof Error ? result.reason.message : String(result.reason);
+        });
+        setCssMap(loaded);
+        setErrors(failed);
+      });
     return () => { live = false; };
-  }, []);
+  }, [retry]);
 
-  const items: GalleryItem[] = [
+  const items = [
     ...getAllThemes().map((t) => ({
       id: t.id,
       name: t.name,
       tag: t.isCustom ? '自定义' : undefined,
       css: generateThemeCss(t),
+      error: undefined as string | undefined,
     })),
-    ...cssThemes.map((t) => ({ id: t.id, name: t.name, tag: t.source, css: cssMap?.[t.id] })),
+    ...cssThemes.map((t) => ({
+      id: t.id,
+      name: t.name,
+      tag: t.source,
+      css: cssMap[t.id],
+      error: errors[t.id],
+    })),
   ];
 
+  const activate = (id: string, css?: string, error?: string) => {
+    if (error) {
+      setRetry((value) => value + 1);
+      return;
+    }
+    if (!css) return;
+    onSelect(id);
+    onClose();
+  };
+
   return (
-    <div className="modal-overlay">
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
-        <h2 className="modal-title">主题预览</h2>
-        <div className="form-hint" style={{ marginBottom: 14 }}>点击缩略图应用对应主题</div>
-
-        <div className="gallery-grid">
-          {items.map((t) => (
-            <div
-              key={t.id}
-              className={`gallery-card ${t.id === currentId ? 'active' : ''} ${t.css ? '' : 'loading'}`}
-              onClick={() => { if (!t.css) return; onSelect(t.id); onClose(); }}
-              title={t.css ? `应用主题「${t.name}」` : '加载中...'}
-            >
-              {t.css ? (
-                <Thumb css={t.css} name={t.name} />
-              ) : (
-                <div className="gallery-loading">加载中…</div>
-              )}
-              <div className="gallery-name">
-                {t.name}
-                {t.tag && <span className="cred-badge" style={{ marginLeft: 6 }}>{t.tag}</span>}
+    <Modal title="主题预览" onClose={onClose} wide>
+      <div className="form-hint" style={{ marginBottom: 14 }}>点击缩略图应用对应主题；失败卡片可点击重试</div>
+      <div className="gallery-grid">
+        {items.map((t) => (
+          <div
+            key={t.id}
+            className={`gallery-card ${t.id === currentId ? 'active' : ''} ${t.css ? '' : 'loading'}`}
+            onClick={() => activate(t.id, t.css, t.error)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                activate(t.id, t.css, t.error);
+              }
+            }}
+            role="button"
+            tabIndex={0}
+            aria-current={t.id === currentId ? 'true' : undefined}
+            aria-disabled={!t.css && !t.error}
+            aria-label={`${t.name}${t.error ? `，加载失败：${t.error}，按回车重试` : ''}`}
+            title={t.error || (t.css ? `应用主题「${t.name}」` : '加载中...')}
+          >
+            {t.css ? (
+              <LazyThumb css={t.css} name={t.name} />
+            ) : (
+              <div className={`gallery-loading${t.error ? ' status-msg error' : ''}`}>
+                {t.error ? '加载失败，点击重试' : '加载中…'}
               </div>
+            )}
+            <div className="gallery-name">
+              {t.name}
+              {t.tag && <span className="cred-badge" style={{ marginLeft: 6 }}>{t.tag}</span>}
             </div>
-          ))}
-        </div>
-
-        <div className="modal-actions">
-          <button className="btn btn-secondary" onClick={onClose}>关闭</button>
-        </div>
+          </div>
+        ))}
       </div>
+      <div className="modal-actions">
+        <button className="btn btn-secondary" onClick={onClose}>关闭</button>
+      </div>
+    </Modal>
+  );
+}
+
+function LazyThumb({ css, name }: { css: string; name: string }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element || visible) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: '200px' });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  return (
+    <div ref={containerRef}>
+      {visible ? <Thumb css={css} name={name} /> : <div className="gallery-loading">进入视口后生成预览</div>}
     </div>
   );
 }
@@ -107,6 +163,7 @@ function Thumb({ css, name }: { css: string; name: string }) {
       style={{ width: '100%', height: 180, border: 'none', pointerEvents: 'none' }}
       sandbox=""
       title={name}
+      loading="lazy"
     />
   );
 }

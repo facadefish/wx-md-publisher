@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { Snippet } from '../lib/snippets';
 import { listSnippets, createSnippet, updateSnippet, deleteSnippet } from '../lib/snippets';
 import { useEscape } from '../lib/useEscape';
+import { Modal } from './Modal';
 
 interface SnippetsDialogProps {
   onClose: () => void;
@@ -39,9 +40,7 @@ export function SnippetsDialog({ onClose, onInsert }: SnippetsDialogProps) {
   };
 
   return (
-    <div className="modal-overlay">
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
-        <h2 className="modal-title">常用片段</h2>
+    <Modal title="常用片段" onClose={onClose} wide>
         <div className="form-hint" style={{ marginBottom: 14 }}>
           保存开头、结尾、分隔线等常用文案，点击「插入」写入光标处。
         </div>
@@ -99,8 +98,7 @@ export function SnippetsDialog({ onClose, onInsert }: SnippetsDialogProps) {
           <button className="btn btn-secondary" onClick={onClose}>关闭</button>
           {!editing && <button className="btn btn-primary" onClick={startNew}>＋ 新建片段</button>}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -109,15 +107,17 @@ function SnippetForm({ name, content, onName, onContent, onSave, onCancel }: {
   onName: (v: string) => void; onContent: (v: string) => void;
   onSave: () => void; onCancel: () => void;
 }) {
+  const id = useId();
   return (
     <div className="cred-form">
       <div className="te-row">
-        <label>名称</label>
-        <input type="text" value={name} onChange={(e) => onName(e.target.value)} placeholder="如：开头自我介绍" />
+        <label htmlFor={`${id}-name`}>名称</label>
+        <input id={`${id}-name`} type="text" value={name} onChange={(e) => onName(e.target.value)} placeholder="如：开头自我介绍" />
       </div>
       <div className="te-row" style={{ alignItems: 'flex-start' }}>
-        <label>内容</label>
+        <label htmlFor={`${id}-content`}>内容</label>
         <textarea
+          id={`${id}-content`}
           className="snippet-textarea"
           value={content}
           onChange={(e) => onContent(e.target.value)}

@@ -264,6 +264,19 @@ body.dark ::-webkit-scrollbar-thumb:hover {
   min-height: 0;
 }
 
+.storage-warning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px 16px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-bottom: 1px solid var(--danger);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
 /* ── 左侧栏 ───────────────────────────────────── */
 
 .sidebar {

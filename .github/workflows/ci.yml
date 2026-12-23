@@ -27,6 +27,11 @@ jobs:
       - name: Install
         run: pnpm install --ignore-scripts
 
+      - name: Verify generated themes are fresh
+        run: |
+          node scripts/build-themes.mjs
+          git diff --exit-code -- static/themes
+
       - name: Type check & unit tests
         run: |
           ./node_modules/.bin/tsc --noEmit
