@@ -10,8 +10,8 @@ export async function copyHtmlToClipboard(html: string): Promise<void> {
   await navigator.clipboard.write([item]);
 }
 
-export function downloadHtmlFile(html: string, filename: string): void {
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+function downloadTextFile(content: string, filename: string, type: string): void {
+  const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -20,4 +20,12 @@ export function downloadHtmlFile(html: string, filename: string): void {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+export function downloadHtmlFile(html: string, filename: string): void {
+  downloadTextFile(html, filename, 'text/html;charset=utf-8');
+}
+
+export function downloadMarkdownFile(markdown: string, filename: string): void {
+  downloadTextFile(markdown, filename, 'text/markdown;charset=utf-8');
 }

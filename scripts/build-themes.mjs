@@ -47,10 +47,11 @@ const DOCS_THEMES = [
 
 function extractTemplate(file) {
   const raw = fs.readFileSync(file, 'utf-8');
-  const start = raw.indexOf('`');
-  const end = raw.lastIndexOf('`');
-  if (start === -1 || end <= start) throw new Error(`无法提取模板字符串: ${file}`);
-  return raw.slice(start + 1, end);
+  const ticks = [...raw.matchAll(/`/g)].map((match) => match.index);
+  if (ticks.length !== 2) throw new Error(`主题源必须且只能包含两个反引号: ${file}（实际 ${ticks.length}）`);
+  const css = raw.slice(ticks[0] + 1, ticks[1]);
+  if (!css.trim()) throw new Error(`主题模板为空: ${file}`);
+  return css;
 }
 
 /** doocs CSS 作用域处理：裸选择器加前缀，#output/section 替换为 .wx-article */
@@ -62,6 +63,26 @@ function scopeSelector(sel) {
   return `.wx-article ${sel}`;
 }
 
+function matchingBrace(css, open) {
+  let depth = 1;
+  let quote = '';
+  let escaped = false;
+  for (let i = open + 1; i < css.length; i += 1) {
+    const char = css[i];
+    if (escaped) { escaped = false; continue; }
+    if (char === '\\') { escaped = true; continue; }
+    if (quote) {
+      if (char === quote) quote = '';
+      continue;
+    }
+    if (char === '"' || char === "'") { quote = char; continue; }
+    if (char === '{') depth += 1;
+    else if (char === '}') depth -= 1;
+    if (depth === 0) return i;
+  }
+  throw new Error('CSS 括号不完整');
+}
+
 function scopeCss(css) {
   const noComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
   let out = '';
@@ -70,15 +91,9 @@ function scopeCss(css) {
     const brace = rest.indexOf('{');
     if (brace === -1) { out += rest; break; }
     const selector = rest.slice(0, brace).trim();
-    let depth = 1;
-    let j = brace + 1;
-    while (j < rest.length && depth > 0) {
-      if (rest[j] === '{') depth++;
-      else if (rest[j] === '}') depth--;
-      j++;
-    }
-    const body = rest.slice(brace + 1, j - 1);
-    rest = rest.slice(j);
+    const end = matchingBrace(rest, brace);
+    const body = rest.slice(brace + 1, end);
+    rest = rest.slice(end + 1);
     if (!selector) continue;
     if (selector.startsWith('@')) {
       const inner = selector.startsWith('@media') || selector.startsWith('@supports')
@@ -92,33 +107,63 @@ function scopeCss(css) {
   return out;
 }
 
+function validateCss(css, id) {
+  if (!css.trim() || !css.includes('.wx-article')) throw new Error(`${id}: 产物为空或缺少 .wx-article`);
+  if (/#wemd\b|#output\b/.test(css)) throw new Error(`${id}: 产物含未转换的源选择器`);
+  let offset = 0;
+  while (true) {
+    const open = css.indexOf('{', offset);
+    const close = css.indexOf('}', offset);
+    if (close !== -1 && (open === -1 || close < open)) throw new Error(`${id}: 多余的闭括号`);
+    if (open === -1) break;
+    offset = matchingBrace(css, open) + 1;
+  }
+}
+
+function writeTheme(id, source, css) {
+  validateCss(css, id);
+  fs.writeFileSync(path.join(OUT, `${id}.css`), header(source) + css, 'utf-8');
+}
+
 const header = (src) => `/* 来源: ${src} · MIT License · 由 scripts/build-themes.mjs 自动生成, 请勿手改 */\n`;
 
+const outRelative = path.relative(root, OUT);
+if (!outRelative || outRelative.startsWith('..') || path.isAbsolute(outRelative)) {
+  throw new Error(`拒绝清理项目目录之外的主题输出路径: ${OUT}`);
+}
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 
-const basic = extractTemplate(path.join(SRC, 'wemd', 'basic.ts'));
+const basic = extractTemplate(path.join(SRC, 'wemd', 'basic.ts')).replaceAll('#wemd', '.wx-article');
+writeTheme('_wemd-base', 'WeMD (github.com/tenngoxars/WeMD)', basic);
 const themeCss = (file) => file === 'modern-editorial'
   ? ['modern-editorial-foundation', 'modern-editorial-content', 'modern-editorial-components']
       .map((f) => extractTemplate(path.join(SRC, 'wemd', `${f}.ts`))).join('\n')
   : extractTemplate(path.join(SRC, 'wemd', `${file}.ts`));
 for (const [id, , themeFile, codeFile] of WEMD_THEMES) {
-  const css = [basic, themeCss(themeFile), extractTemplate(path.join(SRC, 'wemd', `${codeFile}.ts`))]
+  const css = [themeCss(themeFile), extractTemplate(path.join(SRC, 'wemd', `${codeFile}.ts`))]
     .join('\n')
     .replaceAll('#wemd', '.wx-article');
-  fs.writeFileSync(path.join(OUT, `${id}.css`), header('WeMD (github.com/tenngoxars/WeMD)') + css, 'utf-8');
+  writeTheme(id, 'WeMD (github.com/tenngoxars/WeMD)', css);
 }
 
 const base = fs.readFileSync(path.join(SRC, 'doocs', 'base.css'), 'utf-8');
+writeTheme('_doocs-base', 'doocs/md (github.com/doocs/md)', DOCS_VARS + '\n' + scopeCss(base));
 for (const [id, , themeFile] of DOCS_THEMES) {
   const theme = fs.readFileSync(path.join(SRC, 'doocs', `${themeFile}.css`), 'utf-8');
-  const css = DOCS_VARS + '\n' + scopeCss(base) + '\n' + scopeCss(theme);
-  fs.writeFileSync(path.join(OUT, `${id}.css`), header('doocs/md (github.com/doocs/md)') + css, 'utf-8');
+  writeTheme(id, 'doocs/md (github.com/doocs/md)', scopeCss(theme));
 }
 
-const files = fs.readdirSync(OUT);
-console.log(`生成 ${files.length} 个主题:`);
-for (const f of files) {
+const manifest = [
+  ...WEMD_THEMES.map(([id, name]) => ({ id, name, source: 'WeMD' })),
+  ...DOCS_THEMES.map(([id, name]) => ({ id, name, source: 'doocs/md' })),
+];
+fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
+const cssFiles = fs.readdirSync(OUT).filter((file) => file.endsWith('.css'));
+const expectedCount = WEMD_THEMES.length + DOCS_THEMES.length + 2;
+if (cssFiles.length !== expectedCount) throw new Error(`主题数量不符：期望 ${expectedCount}，实际 ${cssFiles.length}`);
+console.log(`生成 ${manifest.length} 个主题、2 个共享基础样式与 manifest.json:`);
+for (const f of cssFiles) {
   const kb = (fs.statSync(path.join(OUT, f)).size / 1024).toFixed(1);
   console.log(`  ${f}  ${kb}KB`);
 }

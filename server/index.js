@@ -8,12 +8,17 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import dns from 'node:dns';
+import net from 'node:net';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const CONFIG_PATH = process.env.WXMD_CONFIG_PATH || path.join(__dirname, 'config.json');
 const BASE_PORT = parseInt(process.env.PORT || '3000', 10);
 const HOST = '127.0.0.1';
+const WECHAT_API_BASE = (process.env.WXMD_WECHAT_API_BASE || 'https://api.weixin.qq.com').replace(/\/$/, '');
+const MAX_BODY_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -96,14 +101,82 @@ async function wxRequest(url, options = {}) {
   return data;
 }
 
+const tokenCache = new Map();
+
 async function getAccessToken() {
   const account = activeAccount();
   if (!account || !account.appId || !account.appSecret) {
     throw new Error('请先在「凭据管理」中添加并选择公众号账号');
   }
-  return wxRequest(
-    `https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=${encodeURIComponent(account.appId)}&secret=${encodeURIComponent(account.appSecret)}`
-  );
+  const cached = tokenCache.get(account.appId);
+  if (cached?.appSecret === account.appSecret) {
+    if (cached.data && cached.expiresAt > Date.now()) return cached.data;
+    if (cached.pending) return cached.pending;
+  }
+  const pending = wxRequest(
+    `${WECHAT_API_BASE}/cgi-bin/token?grant_type=client_credential&appid=${encodeURIComponent(account.appId)}&secret=${encodeURIComponent(account.appSecret)}`
+  ).then((data) => {
+    const expiresIn = Number(data.expires_in) || 7200;
+    tokenCache.set(account.appId, {
+      appSecret: account.appSecret,
+      data,
+      expiresAt: Date.now() + Math.max(0, expiresIn - 300) * 1000,
+    });
+    return data;
+  }).catch((err) => {
+    if (tokenCache.get(account.appId)?.pending === pending) tokenCache.delete(account.appId);
+    throw err;
+  });
+  tokenCache.set(account.appId, { appSecret: account.appSecret, pending });
+  return pending;
+}
+
+function isPrivateIp(ip) {
+  const family = net.isIP(ip);
+  if (family === 4) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 || a >= 224
+      || (a === 100 && b >= 64 && b <= 127)
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && (b === 168 || b === 0))
+      || (a === 198 && (b === 18 || b === 19));
+  }
+  if (family === 6) {
+    const normalized = ip.toLowerCase().split('%')[0];
+    if (normalized === '::' || normalized === '::1') return true;
+    if (/^(?:fc|fd|fe[89ab])/.test(normalized)) return true;
+    const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1];
+    if (mapped) return isPrivateIp(mapped);
+  }
+  return false;
+}
+
+async function validateRemoteImageUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    const err = new Error('无效的图片地址');
+    err.statusCode = 400;
+    throw err;
+  }
+  let addresses = [];
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') addresses = ['invalid'];
+  else {
+    try {
+      addresses = (await dns.promises.lookup(url.hostname, { all: true, verbatim: true })).map((entry) => entry.address);
+    } catch {
+      const err = new Error('图片地址无法解析');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password || addresses.length === 0 || addresses.some(isPrivateIp)) {
+    const err = new Error('图片地址仅允许公网 HTTP(S) 资源');
+    err.statusCode = 400;
+    throw err;
+  }
 }
 
 async function handleApi(req, res) {
@@ -207,29 +280,52 @@ async function handleApi(req, res) {
     // 支持 { url: 远程地址 } 或 { dataUrl: base64 }（编辑器粘贴的图片）
     if (pathname === '/api/wechat/upload-image' && method === 'POST') {
       const { url: imageUrl, dataUrl } = JSON.parse(await readBody(req));
-      const tokenData = await getAccessToken();
+      if (imageUrl) await validateRemoteImageUrl(imageUrl);
 
       let imgBuffer;
       let filename;
       let contentType;
       if (dataUrl) {
         const m = dataUrl.match(/^data:([^;,]+)(;base64)?,(.*)$/s);
-        if (!m) throw new Error('无效的图片数据');
+        if (!m || !/^image\/[a-z0-9.+-]+$/i.test(m[1]) || !m[2]) {
+          const err = new Error('无效的图片数据');
+          err.statusCode = 400;
+          throw err;
+        }
         contentType = m[1];
         filename = `pasted.${contentType.split('/')[1] || 'png'}`;
         imgBuffer = Buffer.from(m[3], 'base64');
       } else if (imageUrl) {
-        const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(15000) });
+        const imgRes = await fetch(imageUrl, {
+          redirect: 'manual',
+          signal: AbortSignal.timeout(15000),
+        });
         if (!imgRes.ok) throw new Error(`图片下载失败: ${imgRes.status}`);
+        contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!/^image\/[a-z0-9.+-]+$/.test(contentType)) {
+          const err = new Error('远程响应不是图片');
+          err.statusCode = 400;
+          throw err;
+        }
+        if (Number(imgRes.headers.get('content-length') || 0) > MAX_IMAGE_BYTES) {
+          const err = new Error('图片超过 10MB 限制');
+          err.statusCode = 400;
+          throw err;
+        }
         imgBuffer = Buffer.from(await imgRes.arrayBuffer());
-        contentType = imgRes.headers.get('content-type') || 'application/octet-stream';
         filename = path.basename(new URL(imageUrl).pathname) || 'image.png';
       } else {
-        throw new Error('缺少图片地址或数据');
+        const err = new Error('缺少图片地址或数据');
+        err.statusCode = 400;
+        throw err;
       }
-      if (imgBuffer.length > 10 * 1024 * 1024) {
-        throw new Error('图片超过 10MB 限制');
+      if (imgBuffer.length > MAX_IMAGE_BYTES) {
+        const err = new Error('图片超过 10MB 限制');
+        err.statusCode = 400;
+        throw err;
       }
+      filename = filename.replace(/["\r\n]/g, '_');
+      const tokenData = await getAccessToken();
 
       // 构造 multipart/form-data
       const boundary = '----wxmdboundary' + Date.now();
@@ -240,7 +336,7 @@ async function handleApi(req, res) {
       const body = Buffer.concat([head, imgBuffer, tail]);
 
       const uploadRes = await fetch(
-        `https://api.weixin.qq.com/cgi-bin/media/uploadimg?access_token=${tokenData.access_token}`,
+        `${WECHAT_API_BASE}/cgi-bin/media/uploadimg?access_token=${tokenData.access_token}`,
         {
           method: 'POST',
           headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
@@ -259,10 +355,15 @@ async function handleApi(req, res) {
     if (pathname === '/api/wechat/draft' && method === 'POST') {
       const body = JSON.parse(await readBody(req));
       const { title, content, thumbMediaId, author, digest } = body;
+      if (typeof title !== 'string' || !title.trim() || title.trim().length > 64) {
+        const err = new Error('文章标题不能为空且不能超过 64 字');
+        err.statusCode = 400;
+        throw err;
+      }
       const tokenData = await getAccessToken();
 
       const draftData = await wxRequest(
-        `https://api.weixin.qq.com/cgi-bin/draft/add?access_token=${tokenData.access_token}`,
+        `${WECHAT_API_BASE}/cgi-bin/draft/add?access_token=${tokenData.access_token}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -284,10 +385,8 @@ async function handleApi(req, res) {
 
     // 上传封面图（本地文件 → 永久素材）
     if (pathname === '/api/wechat/upload-thumb' && method === 'POST') {
+      const fileBuffer = await readBufferBody(req);
       const tokenData = await getAccessToken();
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const fileBuffer = Buffer.concat(chunks);
 
       // 从 Content-Type 解析 boundary 和 filename
       const contentType = req.headers['content-type'] || '';
@@ -304,7 +403,7 @@ async function handleApi(req, res) {
       const wxBody = Buffer.concat([head, filePart.data, tail]);
 
       const uploadRes = await fetch(
-        `https://api.weixin.qq.com/cgi-bin/material/add_material?access_token=${tokenData.access_token}&type=thumb`,
+        `${WECHAT_API_BASE}/cgi-bin/material/add_material?access_token=${tokenData.access_token}&type=thumb`,
         {
           method: 'POST',
           headers: { 'Content-Type': `multipart/form-data; boundary=${wxBoundary}` },
@@ -346,17 +445,46 @@ async function handleApi(req, res) {
       ? '调用 IP 未加入白名单，请到公众号后台「设置-安全中心-IP 白名单」添加本机公网 IP'
       : err.message;
     // errcode 供前端识别 40164 并展示本机公网 IP
-    return json({ success: false, error: message, errcode: err.code ?? null }, 500);
+    return json({ success: false, error: message, errcode: err.code ?? null }, err.statusCode ?? 500);
   }
 }
 
-function readBody(req) {
+function readBufferBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', (chunk) => { data += chunk; });
-    req.on('end', () => resolve(data));
-    req.on('error', reject);
+    const declared = Number(req.headers['content-length'] || 0);
+    if (declared > MAX_BODY_BYTES) {
+      req.resume();
+      const err = new Error('请求体超过 20MB 限制');
+      err.statusCode = 413;
+      reject(err);
+      return;
+    }
+    let size = 0;
+    let settled = false;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        settled = true;
+        const err = new Error('请求体超过 20MB 限制');
+        err.statusCode = 413;
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!settled) resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => {
+      if (!settled) reject(err);
+    });
   });
+}
+
+async function readBody(req) {
+  return (await readBufferBody(req)).toString('utf-8');
 }
 
 function parseMultipart(buffer, boundary) {
@@ -386,6 +514,22 @@ function parseMultipart(buffer, boundary) {
 const gzipCache = new Map();
 const GZIP_MAX_CACHE = 64;
 
+function setSecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+}
+
+function isLocalHostHeader(hostHeader) {
+  try {
+    const hostname = new URL(`http://${hostHeader || ''}`).hostname;
+    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 function serveStatic(req, res) {
   let pathname;
   try {
@@ -396,14 +540,19 @@ function serveStatic(req, res) {
   }
   if (pathname === '/') pathname = '/index.html';
 
-  const filePath = path.join(PUBLIC_DIR, pathname);
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  const filePath = path.resolve(PUBLIC_DIR, `.${pathname}`);
+  const relative = path.relative(PUBLIC_DIR, filePath);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
     res.writeHead(403);
     return res.end('Forbidden');
   }
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {
+      if (path.extname(pathname)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Not Found');
+      }
       // SPA fallback
       const fallback = path.join(PUBLIC_DIR, 'index.html');
       if (fs.existsSync(fallback)) {
@@ -444,6 +593,11 @@ function serveStatic(req, res) {
 function createServer(port) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
+      setSecurityHeaders(res);
+      if (!isLocalHostHeader(req.headers.host)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ success: false, error: 'Forbidden' }));
+      }
       if (req.url.startsWith('/api/')) {
         handleApi(req, res);
       } else {

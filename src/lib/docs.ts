@@ -18,6 +18,7 @@ const FLUSH_DELAY = 400;
 
 let cache: Doc[] | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let dirty = false;
 
 function load(): Doc[] {
   if (cache === null) {
@@ -34,28 +35,37 @@ function load(): Doc[] {
 }
 
 /** 立即写入 localStorage（防抖计时器触发或页面卸载时调用） */
-function flush(): void {
+export function flushDocs(): boolean {
   if (flushTimer) {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
-  if (cache === null) return;
+  if (cache === null || !dirty) return true;
   try {
     localStorage.setItem(KEY, JSON.stringify(cache));
+    dirty = false;
+    window.dispatchEvent(new Event('wx-md-docs-saved'));
+    return true;
   } catch (err) {
-    // 超出 localStorage 配额（如粘贴过多大图）：静默失败会丢稿，至少留痕
     console.warn('[docs] 写入 localStorage 失败（可能超出配额），本次改动未持久化:', err);
+    window.dispatchEvent(new Event('wx-md-docs-storage-error'));
+    return false;
   }
 }
 
 function save(docs: Doc[]): void {
   cache = docs;
+  dirty = true;
   if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = setTimeout(flush, FLUSH_DELAY);
+  flushTimer = setTimeout(flushDocs, FLUSH_DELAY);
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', flush);
+  window.addEventListener('beforeunload', flushDocs);
+  window.addEventListener('pagehide', flushDocs);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushDocs();
+  });
 }
 
 /**
@@ -73,6 +83,7 @@ export function onDocsExternalChange(handler: () => void): () => void {
 }
 
 export function reloadDocs(): void {
+  flushDocs();
   cache = null;
   load();
 }

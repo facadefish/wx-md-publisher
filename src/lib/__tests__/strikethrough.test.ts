@@ -33,11 +33,9 @@ describe('renderMarkdown GFM 删除线', () => {
     expect(html).toContain('a ~~ b');
   });
 
-  it('行内代码里的 ~~ 目前仍会被转换（既有问题，见 #17）', () => {
-    // 行内代码应输出字面量，但 inlineMarkdown 的链式 replace 会在已生成的
-    // <code> 内部继续匹配。这是所有行内规则的共性问题（加粗/斜体/链接同样），
-    // 已在 #17 单独跟踪；此处锁定现状，避免修复 #17 时无声改变行为。
+  it('行内代码里的 ~~ 按字面输出', () => {
     const { html } = renderMarkdown('用 `~~x~~` 表示\n', '');
-    expect(html).toContain('<code><del>x</del></code>');
+    expect(html).toContain('<code>~~x~~</code>');
+    expect(html).not.toContain('<code><del>');
   });
 });

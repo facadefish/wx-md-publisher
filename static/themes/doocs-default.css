@@ -1,40 +1,4 @@
 /* 来源: doocs/md (github.com/doocs/md) · MIT License · 由 scripts/build-themes.mjs 自动生成, 请勿手改 */
-.wx-article{--md-primary-color:#0F4C81;--md-font-family:-apple-system-font,BlinkMacSystemFont,"Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",Arial,sans-serif;--md-font-size:16px;--md-line-height:1.75;--md-block-spacing:1;--md-link-color:#576b95;--foreground:0 0% 3.9%;--blockquote-background:#f7f7f7;}
-.wx-article,.wx-article .container{
-  font-family: var(--md-font-family);
-  font-size: var(--md-font-size);
-  line-height: var(--md-line-height);
-  text-align: left;
-}.wx-article{
-  font-family: var(--md-font-family);
-  font-size: var(--md-font-size);
-  line-height: var(--md-line-height);
-  text-align: left;
-}.wx-article section > :first-child{
-  margin-top: 0 !important;
-}.wx-article blockquote,.wx-article blockquote{
-  margin-left: 0;
-  margin-right: 0;
-  margin-top: 0;
-}.wx-article table,.wx-article table{
-  border-collapse: collapse;
-  min-width: 100%;
-}.wx-article .mermaid-diagram .nodeLabel p{
-  color: unset !important;
-  letter-spacing: unset !important;
-}.wx-article img.md-emoji,.wx-article img.md-emoji{
-  max-height: 1.4em;
-  width: auto;
-  vertical-align: text-bottom;
-  margin: 0 0.1em;
-  display: inline;
-}.wx-article img.md-asset-img,.wx-article img.md-asset-img{
-  height: auto;
-  max-width: 100%;
-  vertical-align: text-bottom;
-  display: inline;
-}
-
 .wx-article h1{
   display: table;
   padding: 0 1em;

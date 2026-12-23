@@ -30,7 +30,7 @@ export function Sidebar({ docs, currentId, onSelect, onCreate, onDelete, collaps
   if (collapsed) {
     return (
       <div className="sidebar collapsed">
-        <button className="sidebar-toggle" onClick={onToggle} title="展开侧栏">»</button>
+        <button className="sidebar-toggle" onClick={onToggle} title="展开侧栏" aria-label="展开侧栏">»</button>
       </div>
     );
   }
@@ -39,7 +39,7 @@ export function Sidebar({ docs, currentId, onSelect, onCreate, onDelete, collaps
     <div className="sidebar">
       <div className="sidebar-header">
         <button className="btn btn-primary btn-new" onClick={onCreate}>＋ 新建文章</button>
-        <button className="sidebar-toggle" onClick={onToggle} title="收起侧栏">«</button>
+        <button className="sidebar-toggle" onClick={onToggle} title="收起侧栏" aria-label="收起侧栏">«</button>
       </div>
 
       <div className="sidebar-search">
@@ -60,6 +60,16 @@ export function Sidebar({ docs, currentId, onSelect, onCreate, onDelete, collaps
             key={doc.id}
             className={`sidebar-item ${doc.id === currentId ? 'active' : ''}`}
             onClick={() => onSelect(doc.id)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelect(doc.id);
+              }
+            }}
+            role="button"
+            tabIndex={0}
+            aria-current={doc.id === currentId ? 'true' : undefined}
+            aria-label={`打开文章：${docTitle(doc)}`}
           >
             <div className="sidebar-item-title">{docTitle(doc)}</div>
             <div className="sidebar-item-meta">
@@ -81,6 +91,7 @@ export function Sidebar({ docs, currentId, onSelect, onCreate, onDelete, collaps
                 <button
                   className="sidebar-item-delete"
                   title="删除"
+                  aria-label={`删除文章：${docTitle(doc)}`}
                   onClick={(e) => { e.stopPropagation(); setConfirmDelete(doc.id); }}
                 >
                   🗑

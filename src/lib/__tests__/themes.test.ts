@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateThemeCss, builtinThemes } from '../themes';
+import { generateThemeCss, builtinThemes, normalizeTheme } from '../themes';
 import { renderMarkdown } from '../../utils/markdown';
 
 describe('generateThemeCss', () => {
@@ -23,6 +23,39 @@ describe('generateThemeCss', () => {
     const css = generateThemeCss(t);
     expect(css).toContain('letter-spacing: 2px');
     expect(css).toContain('text-indent: 32px');
+  });
+
+  it('恶意颜色与非法数值回退或钳制，不能闭合 style', () => {
+    const t = {
+      ...builtinThemes[0],
+      accentColor: 'red } </style><img src=x onerror=alert(1)>',
+      fontSize: '16px; background:url(javascript:alert(1))' as unknown as number,
+      lineHeight: Number.NaN,
+      imageRadius: -500,
+    };
+    const css = generateThemeCss(t);
+    expect(css).not.toContain('</style>');
+    expect(css).not.toContain('javascript:');
+    expect(css).toContain(`color: ${builtinThemes[0].accentColor}`);
+    expect(css).toContain(`font-size: ${builtinThemes[0].fontSize}px`);
+    expect(css).toContain(`line-height: ${builtinThemes[0].lineHeight}`);
+    expect(css).toContain('border-radius: 0px');
+  });
+
+  it('normalizeTheme 白名单重建字段并限制字体和枚举', () => {
+    const normalized = normalizeTheme({
+      id: 'custom_test', name: '测试',
+      fontFamily: 'body { background: url(javascript:alert(1)) }',
+      codeStyle: 'invalid' as never,
+      quoteStyle: 'invalid' as never,
+      titleWeight: 12345,
+      unexpected: 'discard-me',
+    } as Parameters<typeof normalizeTheme>[0]);
+    expect(normalized.fontFamily).toBe(builtinThemes[0].fontFamily);
+    expect(normalized.codeStyle).toBe('light');
+    expect(normalized.quoteStyle).toBe('bar');
+    expect(normalized.titleWeight).toBe(900);
+    expect(normalized).not.toHaveProperty('unexpected');
   });
 });
 

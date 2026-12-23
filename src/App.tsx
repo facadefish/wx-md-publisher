@@ -9,15 +9,16 @@ import { ThemeEditor } from './components/ThemeEditor';
 import { ThemeGallery } from './components/ThemeGallery';
 import { CredentialsDialog } from './components/CredentialsDialog';
 import { SnippetsDialog } from './components/SnippetsDialog';
-import { renderMarkdown, extractImages, isDataUrl } from './utils/markdown';
-import { copyHtmlToClipboard, downloadHtmlFile } from './utils/clipboard';
+import { renderMarkdown } from './utils/markdown';
+import { copyHtmlToClipboard, downloadHtmlFile, downloadMarkdownFile } from './utils/clipboard';
+import { uploadArticleImages } from './lib/publish';
 import { wechatifyArticle } from './utils/inlineStyles';
 import {
   ThemeConfig, getTheme, cssThemes, isCssTheme, loadCustomThemes, saveCustomThemes,
   getActiveThemeId, setActiveThemeId, builtinThemes, generateThemeCss,
 } from './lib/themes';
 import { resolveThemeCss } from './lib/themeCss';
-import { Doc, listDocs, getDoc, createDoc, updateDoc, deleteDoc, setDocPublished, getCurrentDocId, setCurrentDocId, reloadDocs, onDocsExternalChange } from './lib/docs';
+import { Doc, listDocs, getDoc, createDoc, updateDoc, deleteDoc, setDocPublished, getCurrentDocId, setCurrentDocId, reloadDocs, onDocsExternalChange, flushDocs } from './lib/docs';
 import { CredentialsState, fetchCredentials } from './lib/credentials';
 
 const DARK_KEY = 'wx-md-dark';
@@ -47,6 +48,7 @@ export default function App() {
   const [showCredentials, setShowCredentials] = useState(false);
   const [showSnippets, setShowSnippets] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [storageError, setStorageError] = useState(false);
   const [dark, setDark] = useState(() => localStorage.getItem(DARK_KEY) === '1');
 
   // 凭据状态
@@ -56,6 +58,8 @@ export default function App() {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const markdownRef = useRef(markdown);
   const dirtyRef = useRef(false);
+  const currentDocIdRef = useRef<string | null>(null);
+  const previousThemeCssRef = useRef(themeCss);
 
   // 初始化
   useEffect(() => {
@@ -68,21 +72,34 @@ export default function App() {
     setDocs(all);
     const currentId = getCurrentDocId() ?? all[0].id;
     setCurrentDocIdState(currentId);
+    currentDocIdRef.current = currentId;
     const doc = getDoc(currentId);
     setMarkdown(doc?.content ?? '');
 
-    // 多开同步：其他窗口写入时刷新列表；本页未在编辑时采纳远端当前文档内容
+    // 多开同步：有 pending 编辑时 reloadDocs 会先落盘，未编辑页面则采纳远端内容
     const unsubscribe = onDocsExternalChange(() => {
+      const wasDirty = dirtyRef.current;
+      if (wasDirty) showToast('检测到其他窗口修改，已优先保留本页未保存内容');
       reloadDocs();
       setDocs(listDocs());
-      const id = getCurrentDocId();
+      const id = currentDocIdRef.current;
       const stored = id ? getDoc(id) : undefined;
-      if (stored && stored.content !== markdownRef.current && !dirtyRef.current) {
+      if (stored && stored.content !== markdownRef.current && !wasDirty) {
         setMarkdown(stored.content);
       }
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    return unsubscribe;
+    const onSaved = () => {
+      dirtyRef.current = false;
+      setStorageError(false);
+    };
+    const onStorageError = () => setStorageError(true);
+    window.addEventListener('wx-md-docs-saved', onSaved);
+    window.addEventListener('wx-md-docs-storage-error', onStorageError);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('wx-md-docs-saved', onSaved);
+      window.removeEventListener('wx-md-docs-storage-error', onStorageError);
+    };
   }, []);
 
   // 深色写作模式（预览保持白色，模拟公众号阅读场景）
@@ -115,26 +132,23 @@ export default function App() {
     let stale = false;
     resolveThemeCss(themeId)
       .then((css) => { if (!stale) setThemeCss(css); })
-      .catch(() => {});
+      .catch((err) => { if (!stale) showToast(err instanceof Error ? err.message : String(err)); });
     return () => { stale = true; };
   }, [themeId, customThemes, showThemeEditor, editingTheme]);
 
-  // 主题变化：立即重新渲染，实现主题微调实时对照
-  useEffect(() => {
-    const result = renderMarkdown(markdownRef.current, themeCss);
-    setRenderedHtml(result.html);
-    setArticleTitle(result.title);
-  }, [themeCss]);
-
-  // Markdown 输入：防抖渲染
+  // 文本输入防抖渲染；主题变化立即渲染一次，避免双 effect 重复计算
   useEffect(() => {
     markdownRef.current = markdown;
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
+    const themeChanged = previousThemeCssRef.current !== themeCss;
+    previousThemeCssRef.current = themeCss;
+    const render = () => {
       const result = renderMarkdown(markdown, themeCss);
       setRenderedHtml(result.html);
       setArticleTitle(result.title);
-    }, 250);
+    };
+    if (themeChanged) render();
+    else debounceRef.current = setTimeout(render, 250);
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [markdown, themeCss]);
 
@@ -148,9 +162,11 @@ export default function App() {
   const refreshDocs = () => setDocs(listDocs());
 
   const handleCreateDoc = () => {
+    flushDocs();
     const doc = createDoc();
     dirtyRef.current = false;
     setCurrentDocIdState(doc.id);
+    currentDocIdRef.current = doc.id;
     setCurrentDocId(doc.id);
     setMarkdown(doc.content);
     refreshDocs();
@@ -158,10 +174,12 @@ export default function App() {
   };
 
   const handleSelectDoc = (id: string) => {
+    flushDocs();
     const doc = getDoc(id);
     if (!doc) return;
     dirtyRef.current = false;
     setCurrentDocIdState(id);
+    currentDocIdRef.current = id;
     setCurrentDocId(id);
     setMarkdown(doc.content);
   };
@@ -182,6 +200,7 @@ export default function App() {
 
   const handleMarkdownChange = useCallback((value: string) => {
     dirtyRef.current = true;
+    markdownRef.current = value;
     setMarkdown(value);
     if (currentDocId) {
       updateDoc(currentDocId, value);
@@ -227,9 +246,11 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = () => {
       const content = String(reader.result ?? '');
+      flushDocs();
       const doc = createDoc(content);
       dirtyRef.current = false;
       setCurrentDocIdState(doc.id);
+      currentDocIdRef.current = doc.id;
       setCurrentDocId(doc.id);
       setMarkdown(content);
       refreshDocs();
@@ -308,12 +329,36 @@ export default function App() {
     showToast('已下载 HTML 文件');
   };
 
-  const handleTestConnection = async () => {
-    const res = await fetch('/api/wechat/test', { method: 'POST' });
-    return res.json();
+  const handleDownloadMarkdown = () => {
+    const filename = `${articleTitle || 'article'}.md`.replace(/[\\/:*?"<>|]/g, '_');
+    downloadMarkdownFile(markdownRef.current, filename);
+    showToast('已导出 Markdown 源文件');
   };
 
-  const handlePublish = async ({ author, digest, coverFile }: { author: string; digest: string; coverFile: File | null }) => {
+  const handleExportAllMarkdown = () => {
+    const content = listDocs()
+      .map((doc) => `<!-- wx-md-doc: ${doc.id} -->\n\n${doc.content}`)
+      .join('\n\n---\n\n');
+    downloadMarkdownFile(content, `wx-md-backup-${new Date().toISOString().slice(0, 10)}.md`);
+    showToast('已导出全部文章的 Markdown 备份');
+  };
+
+  const handleTestConnection = async () => {
+    const res = await fetch('/api/wechat/test', { method: 'POST' });
+    const data = await res.json();
+    return { ...data, message: data.message || data.error || '连接失败' };
+  };
+
+  const handlePublish = async ({ title, author, digest, coverFile }: { title: string; author: string; digest: string; coverFile: File | null }) => {
+    const normalizedTitle = title.trim();
+    if (!normalizedTitle) {
+      showToast('文章标题不能为空');
+      return;
+    }
+    if (normalizedTitle.length > 64) {
+      showToast('文章标题不能超过 64 字');
+      return;
+    }
     if (!coverFile) return;
     setPublishing(true);
     try {
@@ -323,31 +368,14 @@ export default function App() {
       const thumbData = await thumbRes.json();
       if (!thumbData.success) throw new Error(thumbData.error || '封面上传失败');
 
-      // 正文图片（含粘贴的 dataURL）统一传微信图床，替换为微信地址
-      let finalHtml = renderedHtml;
-      const imageSrcs = [...new Set(extractImages(renderedHtml))];
-      for (const src of imageSrcs) {
-        if (src.includes('qpic.cn')) continue; // 已是微信图床地址，无需重传
-        try {
-          const payload = isDataUrl(src) ? { dataUrl: src } : { url: src };
-          const upRes = await fetch('/api/wechat/upload-image', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          const upData = await upRes.json();
-          if (upData.success) {
-            finalHtml = finalHtml.split(src).join(upData.url);
-          }
-        } catch { /* 单张图片失败不阻塞 */ }
-      }
+      // 正文图片逐张记录失败；成功的地址按完整 src 属性精确替换
+      const { html: finalHtml, failures: imageFailures } = await uploadArticleImages(renderedHtml);
 
-      const titleInput = document.getElementById('publish-title') as HTMLInputElement;
       const draftRes = await fetch('/api/wechat/draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: titleInput?.value || articleTitle,
+          title: normalizedTitle,
           author,
           digest,
           // 与复制同一条微信导出管线：微信草稿接口同样会剥掉 <style>
@@ -360,9 +388,8 @@ export default function App() {
 
       if (currentDocId) setDocPublished(currentDocId, draftData.mediaId);
       refreshDocs();
-      const leftover = (finalHtml.match(/data:image/g) ?? []).length;
       showToast(
-        `草稿创建成功${leftover ? `（警告：${leftover} 张图片未传上微信图床）` : ''}，请到公众号后台查看`,
+        `草稿创建成功${imageFailures.length ? `（${imageFailures.length} 张图片未上传：${imageFailures[0].error}）` : ''}，请到公众号后台查看`,
       );
       setShowPublish(false);
     } catch (err) {
@@ -374,8 +401,11 @@ export default function App() {
 
   // ── 状态栏数据 ────────────────────────────────────────
 
-  const currentDoc = currentDocId ? getDoc(currentDocId) : undefined;
-  const charCount = markdown.replace(/\s/g, '').length;
+  const currentDoc = useMemo(
+    () => docs.find((doc) => doc.id === currentDocId),
+    [docs, currentDocId],
+  );
+  const charCount = useMemo(() => markdown.replace(/\s/g, '').length, [markdown]);
   const readMinutes = Math.max(1, Math.round(charCount / 400));
 
   // ── 渲染 ──────────────────────────────────────────────
@@ -423,7 +453,8 @@ export default function App() {
         <button className={`btn ${copied ? 'btn-success' : 'btn-secondary'}`} onClick={handleCopy}>
           {copied ? '已复制' : '复制 HTML'}
         </button>
-        <button className="btn btn-secondary" onClick={handleDownload}>下载</button>
+        <button className="btn btn-secondary" onClick={handleDownloadMarkdown} title="导出当前文章的 Markdown 源文件">导出 MD</button>
+        <button className="btn btn-secondary" onClick={handleDownload}>下载 HTML</button>
 
         <span className="topbar-divider" />
         <button className="btn btn-secondary" onClick={() => setShowSnippets(true)} title="常用片段库">🧩 片段</button>
@@ -434,6 +465,7 @@ export default function App() {
           className="btn btn-secondary"
           onClick={() => setDark(!dark)}
           title={dark ? '切换为亮色写作模式' : '切换为深色写作模式'}
+          aria-label={dark ? '切换为亮色写作模式' : '切换为深色写作模式'}
         >
           {dark ? '☀️' : '🌙'}
         </button>
@@ -446,6 +478,14 @@ export default function App() {
           发布
         </button>
       </div>
+
+      {storageError && (
+        <div className="storage-warning" role="alert">
+          <span>本机存储已满或不可写，本次改动尚未保存。请立即导出备份，勿直接关闭页面。</span>
+          <button className="btn btn-secondary" onClick={handleDownloadMarkdown}>导出当前 MD</button>
+          <button className="btn btn-secondary" onClick={handleExportAllMarkdown}>导出全部 MD</button>
+        </div>
+      )}
 
       <div className="workspace">
         <Sidebar
@@ -539,7 +579,7 @@ export default function App() {
         />
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
 }

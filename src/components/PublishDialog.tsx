@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { CredentialAccount } from '../lib/credentials';
 import { useEscape } from '../lib/useEscape';
+import { Modal } from './Modal';
 
 interface PublishDialogProps {
   onClose: () => void;
-  onPublish: (opts: { author: string; digest: string; coverFile: File | null }) => void;
+  onPublish: (opts: { title: string; author: string; digest: string; coverFile: File | null }) => void;
   onTest: () => Promise<{ success: boolean; message: string; errcode?: number | null }>;
   publishing: boolean;
   articleTitle: string;
@@ -15,6 +16,7 @@ interface PublishDialogProps {
 export function PublishDialog({
   onClose, onPublish, onTest, publishing, articleTitle, activeAccount,
 }: PublishDialogProps) {
+  const [title, setTitle] = useState(articleTitle);
   const [author, setAuthor] = useState('');
   const [digest, setDigest] = useState('');
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -22,7 +24,7 @@ export function PublishDialog({
   const [testMsg, setTestMsg] = useState('');
   const [publicIp, setPublicIp] = useState('');
   const [ipCopied, setIpCopied] = useState(false);
-  useEscape(onClose);
+  useEscape(() => { if (!publishing) onClose(); });
 
   const fetchPublicIp = () => {
     setPublicIp('');
@@ -62,28 +64,35 @@ export function PublishDialog({
   };
 
   return (
-    <div className="modal-overlay">
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2 className="modal-title">发布到公众号草稿箱</h2>
+    <Modal title="发布到公众号草稿箱" onClose={() => { if (!publishing) onClose(); }}>
 
         <div className="form-group">
-          <label className="form-label">文章标题（自动从 Markdown 提取，可修改）</label>
-          <input className="form-input" defaultValue={articleTitle} id="publish-title" />
-        </div>
-
-        <div className="form-group">
-          <label className="form-label">作者（选填）</label>
-          <input className="form-input" value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="作者名" />
-        </div>
-
-        <div className="form-group">
-          <label className="form-label">摘要（选填，不填则自动截取正文）</label>
-          <input className="form-input" value={digest} onChange={(e) => setDigest(e.target.value)} placeholder="文章摘要" />
-        </div>
-
-        <div className="form-group">
-          <label className="form-label">封面图（必选，JPG/PNG，小于 5MB）</label>
+          <label className="form-label" htmlFor="publish-title">文章标题（自动从 Markdown 提取，可修改）</label>
           <input
+            className="form-input"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            id="publish-title"
+            maxLength={64}
+            aria-describedby="publish-title-hint"
+          />
+          <div className="form-hint" id="publish-title-hint">必填，最多 64 字；当前 {title.length} 字</div>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label" htmlFor="publish-author">作者（选填）</label>
+          <input id="publish-author" className="form-input" value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="作者名" />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label" htmlFor="publish-digest">摘要（选填，不填则自动截取正文）</label>
+          <input id="publish-digest" className="form-input" value={digest} onChange={(e) => setDigest(e.target.value)} placeholder="文章摘要" />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label" htmlFor="publish-cover">封面图（必选，JPG/PNG，小于 5MB）</label>
+          <input
+            id="publish-cover"
             type="file"
             accept="image/jpeg,image/png"
             className="form-input"
@@ -131,13 +140,12 @@ export function PublishDialog({
           </button>
           <button
             className="btn btn-primary"
-            onClick={() => onPublish({ author, digest, coverFile })}
-            disabled={publishing || !coverFile || !activeAccount}
+            onClick={() => onPublish({ title, author, digest, coverFile })}
+            disabled={publishing || !coverFile || !activeAccount || !title.trim() || title.trim().length > 64}
           >
             {publishing ? '发布中...' : '发布草稿'}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

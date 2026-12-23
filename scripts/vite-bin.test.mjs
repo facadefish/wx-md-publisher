@@ -6,8 +6,7 @@
  * ERR_PACKAGE_PATH_NOT_EXPORTED，导致「缺构建产物则自动构建」这条路径失效
  * （本地因 public/ 已存在而察觉不到，新克隆才会爆发）。
  *
- * 放在 scripts/ 下（而非 src/lib/__tests__/）：该测试需要 node: 内置模块，
- * 而项目未安装 @types/node，tsconfig 的 include 只覆盖 src。
+ * 放在 scripts/ 下：该测试直接覆盖 Node 构建脚本，与前端单元测试分开组织。
  */
 import { describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';

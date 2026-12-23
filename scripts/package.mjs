@@ -13,6 +13,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { resolveViteBin } from './vite-bin.mjs';
+import { downloadVerifiedRuntime, run, validatePackageFiles } from './package-lib.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RELEASE = path.join(ROOT, 'release');
@@ -41,11 +42,6 @@ const require = createRequire(path.join(ROOT, 'package.json'));
 const version = require('./package.json').version;
 const appName = `wx-md-publisher-${version}-${target}`;
 const stageDir = path.join(RELEASE, appName);
-
-function run(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { stdio: 'inherit', cwd: ROOT, ...opts });
-  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} 失败`);
-}
 
 // 非 Windows 打包/校验用系统 tar；Windows 的 zip 不走外部工具（见 createZip）
 const TAR = process.platform === 'win32'
@@ -165,33 +161,24 @@ if (!fs.existsSync(path.join(ROOT, 'public', 'index.html'))) {
   console.log('构建产物缺失，先执行构建...');
   const { binPath, error } = resolveViteBin(ROOT);
   if (!binPath) throw new Error(`无法解析 vite 入口：${error?.message ?? '未知错误'}`);
-  run(process.execPath, [binPath, 'build']);
+  run(process.execPath, [binPath, 'build'], { cwd: ROOT });
 }
 
 // ── 1. 下载运行时（带缓存）────────────────────────────────
 fs.mkdirSync(DIST_CACHE, { recursive: true });
 const base = `node-${NODE_VERSION}-${target}`;
 const distFile = path.join(DIST_CACHE, `${base}.${spec.ext}`);
-if (!fs.existsSync(distFile)) {
-  const url = `https://nodejs.org/dist/${NODE_VERSION}/${base}.${spec.ext}`;
-  console.log(`下载 Node 运行时: ${url}`);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`下载失败: ${res.status}`);
-  fs.writeFileSync(distFile, Buffer.from(await res.arrayBuffer()));
-} else {
-  console.log(`复用缓存的运行时: ${distFile}`);
-}
+const download = await downloadVerifiedRuntime({
+  nodeVersion: NODE_VERSION, target, ext: spec.ext, distFile,
+});
+console.log(download.reused ? `复用已校验的运行时缓存: ${distFile}` : `Node 运行时已下载并通过 SHA256 校验: ${distFile}`);
 
 // ── 2. 解压运行时 ─────────────────────────────────────────
 const extractDir = path.join(DIST_CACHE, base);
 fs.rmSync(extractDir, { recursive: true, force: true });
 fs.mkdirSync(extractDir, { recursive: true });
-if (spec.ext === 'zip') {
-  run('powershell', ['-NoProfile', '-Command', `Expand-Archive -Force '${distFile}' '${extractDir}'`]);
-} else {
-  run('tar', ['-xf', distFile, '-C', extractDir]);
-}
-const extractedRoot = path.join(extractDir, fs.readdirSync(extractDir)[0]);
+run(TAR, ['-xf', distFile, '-C', extractDir]);
+const extractedRoot = path.join(extractDir, base);
 const nodeBin = target === 'win-x64'
   ? path.join(extractedRoot, 'node.exe')
   : path.join(extractedRoot, 'bin', 'node');
@@ -241,10 +228,8 @@ const assembled = [];
     else assembled.push(path.relative(stageDir, p));
   }
 })(stageDir);
-if (assembled.some((f) => f === 'server' + path.sep + 'config.json' || f.includes('config.json'))) {
-  throw new Error('隐私校验失败：产物中包含 config.json，中止打包');
-}
-console.log(`隐私校验通过（${assembled.length} 个文件，无 config.json）`);
+validatePackageFiles(assembled, spec);
+console.log(`隐私白名单校验通过（${assembled.length} 个文件）`);
 
 // ── 5. 压缩 ───────────────────────────────────────────────
 let archiveOut;
@@ -259,7 +244,7 @@ if (target === 'win-x64') {
 }
 console.log(`完成: ${archiveOut}（${(fs.statSync(archiveOut).size / 1024 / 1024).toFixed(1)} MB）`);
 
-// ── 6. 产物自校验：归档结构可读、含启动入口、绝不含 config.json ──
+// ── 6. 产物自校验：归档结构可读、含启动入口、全部条目符合白名单 ──
 let names;
 let entriesByName = null;
 if (target === 'win-x64') {
@@ -268,6 +253,7 @@ if (target === 'win-x64') {
   entriesByName = entries;
 } else {
   const list = spawnSync(TAR, ['-tf', archiveOut], { encoding: 'utf-8' });
+  if (list.error) throw list.error;
   if (list.status !== 0) throw new Error(`产物自校验失败：归档无法列出（${list.stderr?.trim() || 'unknown'}）`);
   names = list.stdout.split('\n');
 }
@@ -275,8 +261,9 @@ if (target === 'win-x64') {
 if (!names.some((n) => n.includes(spec.entry)) || !names.some((n) => n.includes('server/index.js'))) {
   throw new Error('产物自校验失败：归档中缺少启动入口或 server/index.js');
 }
-if (names.some((n) => n.includes('config.json'))) throw new Error('产物自校验失败：归档中包含 config.json，中止');
+if (names.some((n) => n && !n.startsWith(`${appName}/`))) throw new Error('产物自校验失败：归档包含包目录之外的条目');
+validatePackageFiles(names.map((name) => name.slice(appName.length + 1)), spec);
 // zip 额外校验：非 ASCII 条目必须带 EFS 标志，否则旧系统按本地代码页解码中文名必乱码
 const noEfs = entriesByName?.find((e) => /[^\x20-\x7e]/.test(e.name) && !(e.flags & 0x0800));
 if (noEfs) throw new Error(`产物自校验失败：非 ASCII 条目未设置 UTF-8(EFS) 标志（${noEfs.name}）`);
-console.log('归档自校验通过（结构可读、含启动入口、无 config.json、UTF-8 文件名）');
+console.log('归档自校验通过（结构可读、含启动入口、路径白名单、UTF-8 文件名）');
